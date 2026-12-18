@@ -1,9 +1,15 @@
+import { hosted, table, query } from '../config/hosted.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
 const file = path.resolve('data', 'package-edits.json');
 
-function readEdits() {
+async function readEdits(ids) {
+  if (hosted) {
+    if (!ids.length) return {};
+    const rows = await query(table('package_overrides').select('product_id,fields').in('product_id', ids));
+    return Object.fromEntries(rows.map(row => [row.product_id, row.fields]));
+  }
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch (err) {
@@ -12,8 +18,8 @@ function readEdits() {
   }
 }
 
-export function applyEdits(products) {
-  const edits = readEdits();
+export async function applyEdits(products) {
+  const edits = await readEdits(products.map(p => p.id));
   return products.map(p => edits[p.id] ? { ...p, ...edits[p.id], customized: true } : p);
 }
 
@@ -59,8 +65,8 @@ export function validateFields(input, provider) {
 }
 
 // Save only changed fields so untouched prices continue to follow the provider.
-export function updateLivePackage(base, input) {
-  const edits = readEdits();
+export async function updateLivePackage(base, input) {
+  const edits = await readEdits([base.id]);
   const patch = { ...edits[base.id] };
   if (input === null) {
     delete edits[base.id];
@@ -75,8 +81,13 @@ export function updateLivePackage(base, input) {
     if (Object.keys(patch).length) edits[base.id] = patch;
     else delete edits[base.id];
   }
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file + '.tmp', JSON.stringify(edits, null, 2));
-  fs.renameSync(file + '.tmp', file);
+  if (hosted) {
+    if (edits[base.id]) await query(table('package_overrides').upsert({ product_id: base.id, fields: edits[base.id] }));
+    else await query(table('package_overrides').delete().eq('product_id',base.id));
+  } else {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file + '.tmp', JSON.stringify(edits, null, 2));
+    fs.renameSync(file + '.tmp', file);
+  }
   return { ...base, ...edits[base.id], customized: Boolean(edits[base.id]), providerManaged: true };
 }

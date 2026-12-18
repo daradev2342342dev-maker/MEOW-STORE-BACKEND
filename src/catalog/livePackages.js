@@ -72,7 +72,7 @@ export async function withLivePackages(game) {
   } catch {
     return { ...game, game_code: gameCode, providerUnavailable: true };
   }
-  return { ...game, game_code: gameCode, products: [...(game.products || []), ...applyEdits(products)]
+  return { ...game, game_code: gameCode, products: [...(game.products || []), ...await applyEdits(products)]
     .sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0)) };
 }
 
@@ -105,6 +105,6 @@ export async function findProviderPackage(productId) {
 export async function findLiveProduct(productId) {
   const base = await findProviderPackage(productId);
   if (!base) return null;
-  const [product] = applyEdits([base]);
+  const [product] = await applyEdits([base]);
   return product.is_available ? product : null;
 }

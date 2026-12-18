@@ -64,7 +64,7 @@ test('checkout to KHQR to delivery, including retries and asynchronous completio
   payment.reference_id = ref;
   const current = () => getLocalOrder(ref);
   for (const change of [{ amount: 0 }, { amount: '1.09' }, { amount: null }, { currency: 'KHR' }, { reference_id: '' }]) {
-    assert.equal(matchesPayment(current(), { ...payment, ...change }), false);
+    assert.equal(matchesPayment(await current(), { ...payment, ...change }), false);
   }
   const create = () => post('khqr/cutluy-create', { amount: 0.01, referenceId: ref });
   assert.equal((await create()).status, 200);
@@ -78,11 +78,11 @@ test('checkout to KHQR to delivery, including retries and asynchronous completio
   assert.equal((await post('webhooks/cutluy', event)).status, 401);
   assert.equal(submissions, 0);
   assert.equal((await webhook()).status, 200);
-  assert.equal(current().topup_status, 'PROCESSING');
+  assert.equal((await current()).topup_status, 'PROCESSING');
   assert.equal((await webhook()).status, 200);
   assert.equal((await fetchLocal(api + 'khqr/cutluy-status/payment_1')).status, 200);
-  await reconcileOrder(current());
-  assert.equal(current().topup_status, 'SUCCESS');
+  await reconcileOrder(await current());
+  assert.equal((await current()).topup_status, 'SUCCESS');
   assert.equal(submissions, 1);
   const tracking = await (await fetchLocal(api + 'tracking/' + ref)).json();
   assert.equal(tracking.data.topup_status, 'SUCCESS');

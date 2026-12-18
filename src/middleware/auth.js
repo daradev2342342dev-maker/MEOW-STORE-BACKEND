@@ -2,7 +2,7 @@ import { supabaseAdmin } from '../config/supabase.js';
 
 export async function authenticate(req, res, next) {
   try {
-    const localDev = ['development', 'test'].includes(process.env.NODE_ENV)
+    const localDev = process.env.RENDER !== 'true' && ['development', 'test'].includes(process.env.NODE_ENV)
       && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
       && !req.headers['x-forwarded-for'];
     if (localDev && req.headers['x-dev-admin'] === 'true') {

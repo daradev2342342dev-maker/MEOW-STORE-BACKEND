@@ -80,27 +80,7 @@ INSERT INTO game_account_fields (game_id, field_key, field_label, field_type, pl
 SELECT id, 'server_id', 'Server', 'select', 'Select Server', TRUE, 2 FROM games WHERE slug = 'genshin-impact'
 ON CONFLICT DO NOTHING;
 
--- Sample Products for Mobile Legends
-INSERT INTO products (game_id, package_id, name, sku, currency_amount, cost_price, selling_price, original_price, discount_percent, is_best_seller, display_order)
-SELECT g.id, p.id, '86 Diamonds', 'MLBB-86', '86 Diamonds', 1.20, 1.49, 1.75, 15, TRUE, 1
-FROM games g, product_packages p WHERE g.slug = 'mobile-legends' AND p.slug = 'popular'
-ON CONFLICT (sku) DO NOTHING;
-
-INSERT INTO products (game_id, package_id, name, sku, currency_amount, cost_price, selling_price, original_price, discount_percent, is_best_seller, display_order)
-SELECT g.id, p.id, '172 Diamonds', 'MLBB-172', '172 Diamonds', 2.40, 2.89, 3.30, 12, TRUE, 2
-FROM games g, product_packages p WHERE g.slug = 'mobile-legends' AND p.slug = 'diamonds'
-ON CONFLICT (sku) DO NOTHING;
-
-INSERT INTO products (game_id, package_id, name, sku, currency_amount, cost_price, selling_price, original_price, discount_percent, is_best_seller, display_order)
-SELECT g.id, p.id, 'Weekly Diamond Pass', 'MLBB-WDP', 'Weekly Pass', 1.50, 1.85, 2.10, 12, TRUE, 3
-FROM games g, product_packages p WHERE g.slug = 'mobile-legends' AND p.slug = 'weekly'
-ON CONFLICT (sku) DO NOTHING;
-
--- Sample Coupon
-INSERT INTO coupons (code, discount_type, discount_value, min_purchase, max_discount, is_active)
-VALUES ('MEOW10', 'PERCENTAGE', 10, 2.00, 5.00, TRUE)
-ON CONFLICT (code) DO NOTHING;
-
+-- Products are loaded from the configured provider.
 -- Default Site Content
 INSERT INTO site_content (section_key, content) VALUES
   ('hero', '{"headline": "Instant Game Top-Ups, Kawaii Prices!", "subheadline": "Play More, Pay Less! Fast, secure, 24/7 automated delivery via ABA PayWay & KHQR.", "ctaText": "Top Up Now"}'::jsonb),

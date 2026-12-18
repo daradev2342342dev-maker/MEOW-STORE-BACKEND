@@ -248,7 +248,7 @@ router.post('/khqr/image', async (req, res) => {
 router.post('/khqr/cutluy-create', async (req, res, next) => {
   try {
     const { referenceId } = req.body;
-    const order = typeof referenceId === 'string' && getLocalOrder(referenceId);
+    const order = typeof referenceId === 'string' && await getLocalOrder(referenceId);
     if (!order?.provider_product_code || !order.game_code || !order.player_info?.player_id ||
         order.quantity !== 1 || order.payment_method_code !== 'ABA_KHQR') {
       return res.status(400).json({ message: 'Select a supported game package and verify the player ID first.' });
@@ -259,13 +259,13 @@ router.post('/khqr/cutluy-create', async (req, res, next) => {
     const payment = order.payment_id
       ? await getCutLuyPayment(order.payment_id)
       : await createCutLuyPayment({ amount: order.total_amount, referenceId });
-    if (!matchesPayment(getLocalOrder(referenceId), payment)) {
+    if (!matchesPayment(await getLocalOrder(referenceId), payment)) {
       return res.status(502).json({ message: 'Payment details do not match the order.' });
     }
-    if (!order.payment_id) updateLocalOrder(referenceId, { payment_id: payment.id });
+    if (!order.payment_id) await updateLocalOrder(referenceId, { payment_id: payment.id });
     const current = await fulfillLocalOrder(referenceId, payment);
     res.json({ success: true, data: {
-      ...payment, topup_status: current.topup_status,
+      ...payment, topup_status: current?.topup_status || 'PROCESSING',
       qr_svg_url: payment.qr_string ? khqrImageUrl(payment.qr_string) : null,
     } });
   } catch (err) { next(err); }
@@ -277,14 +277,14 @@ router.get('/khqr/cutluy-status/:paymentId', async (req, res, next) => {
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(paymentId)) return res.sendStatus(400);
     const payment = await getCutLuyPayment(paymentId);
     const reference = payment?.reference_id;
-    const order = reference && getLocalOrder(reference);
+    const order = reference && await getLocalOrder(reference);
     if (!order || order.payment_id !== paymentId || !matchesPayment(order, payment)) {
       return res.status(404).json({ message: 'Matching payment not found.' });
     }
     const current = await fulfillLocalOrder(reference, payment);
     res.set('Cache-Control', 'no-store').json({ success: true, data: {
       id: payment.id, status: payment.status, topup_status: current.topup_status,
-      provider_transaction_id: current.provider_transaction_id,
+      provider_transaction_id: current?.provider_transaction_id,
     } });
   } catch (err) { next(err); }
 });
@@ -294,7 +294,7 @@ router.post('/webhooks/cutluy', async (req, res, next) => {
     if (!verifyCutLuyWebhook(req.rawBody, req.get('X-CutLuy-Signature'))) return res.sendStatus(401);
     if (req.body?.type === 'payment.completed') {
       const payment = req.body.data?.payment;
-      const order = payment?.reference_id && getLocalOrder(payment.reference_id);
+      const order = payment?.reference_id && await getLocalOrder(payment.reference_id);
       if (!order?.payment_id || !matchesPayment(order, payment) || payment.status !== 'paid') {
         return res.sendStatus(409);
       }

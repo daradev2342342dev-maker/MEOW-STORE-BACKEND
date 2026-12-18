@@ -1,3 +1,4 @@
+import { authenticate } from '../middleware/auth.js';
 import { checkPlayerId, validPlayer } from '../integrations/vngzz2game.js';
 import express from 'express';
 import { v4 as uuidv4 } from 'uuid';
@@ -41,7 +42,7 @@ router.post('/coupons/validate', async (req, res, next) => {
 });
 
 // POST /api/checkout (Create order with server-side price calculation)
-router.post('/checkout', async (req, res, next) => {
+router.post('/checkout', (req, res, next) => req.headers.authorization ? authenticate(req, res, next) : next(), async (req, res, next) => {
   try {
     const supabase = getSupabaseOrThrow();
     const {
@@ -51,10 +52,10 @@ router.post('/checkout', async (req, res, next) => {
       couponCode,
       paymentMethodCode = 'ABA_KHQR',
       customerEmail,
-      customerId = null,
       idempotencyKey = uuidv4(),
     } = req.body;
 
+    const customerId = req.user?.id || null;
     if (!productId) {
       return res.status(400).json({ success: false, message: 'productId is required' });
     }
@@ -66,6 +67,7 @@ router.post('/checkout', async (req, res, next) => {
       .eq('idempotency_key', idempotencyKey)
       .maybeSingle();
 
+    if (existingOrder && existingOrder.customer_id !== customerId) return res.sendStatus(409);
     if (existingOrder) {
       return res.json({ success: true, data: existingOrder, idempotent: true });
     }
@@ -151,6 +153,7 @@ router.post('/checkout', async (req, res, next) => {
       }
       const localOrder = {
         id: uuidv4(),
+        customer_id: customerId,
         order_number: orderNumber,
         game_id: product.game_id,
         game_code: product.game_code || null,
@@ -169,7 +172,7 @@ router.post('/checkout', async (req, res, next) => {
         topup_status: 'PENDING_PAYMENT',
         created_at: new Date().toISOString(),
       };
-      if (localOrder.provider_product_code) saveLocalOrder(localOrder);
+      if (localOrder.provider_product_code) await saveLocalOrder(localOrder);
       return res.status(201).json({ success: true, data: localOrder });
     }
 
@@ -226,7 +229,7 @@ function maskPlayerInfo(playerInfo = {}) {
 
 router.get('/tracking/:orderNumber', async (req, res, next) => {
   try {
-    const local = getLocalOrder(req.params.orderNumber.trim().toUpperCase());
+    const local = await getLocalOrder(req.params.orderNumber.trim().toUpperCase());
     if (local) {
       return res.json({
         success: true,

@@ -9,14 +9,18 @@ import orderRoutes from './routes/orders.js';
 import paymentRoutes from './routes/payments.js';
 import customerRoutes from './routes/customer.js';
 import adminRoutes from './routes/admin.js';
+import { hosted, table, query } from './config/hosted.js';
 import { isSupabaseConfigured } from './config/supabase.js';
 
 const app = express();
+if (process.env.RENDER === 'true') app.set('trust proxy', 1);
+const frontend = (process.env.FRONTEND_URL || 'http://localhost:5173').trim().replace(/\/+$/, '');
+const origins = [frontend, ...(process.env.EXTRA_FRONTEND_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean)];
 
 app.use(helmet());
 app.use(
   cors({
-    origin: process.env.FRONTEND_URL || 'http://localhost:5173',
+    origin: origins,
     credentials: true,
     exposedHeaders: ['Retry-After'],
   })
@@ -51,6 +55,7 @@ const apiLimit = limitRequests(200, 15 * 60_000);
 app.use('/api', (req, res, next) => {
   if (req.method === 'GET' || req.method === 'HEAD') {
     const path = req.path.toLowerCase();
+    if (path === '/health' || path === '/ready') return next();
     if (/^\/khqr\/cutluy-status\//.test(path)) return statusLimit(req, res, next);
     if (/^\/(games|products|packages|categories|promotions|site-content)(\/|$)/.test(path)) {
       return catalogLimit(req, res, next);
@@ -73,7 +78,7 @@ app.get('/', (req, res) => {
 });
 
 app.get('/admin', (req, res) => {
-  res.redirect(`${process.env.FRONTEND_URL || 'http://localhost:5173'}/admin`);
+  res.redirect(`${frontend}/admin`);
 });
 
 app.get('/api/health', (req, res) => {
@@ -83,6 +88,19 @@ app.get('/api/health', (req, res) => {
     status: 'OK',
     timestamp: new Date().toISOString(),
   });
+});
+
+app.get('/api/ready', async (req, res) => {
+  try {
+    if (hosted) {
+      if (!['FRONTEND_URL','VNGZZ_API_KEY','CUTLUY_API_KEY','CUTLUY_WEBHOOK_SECRET'].every(k => process.env[k]?.trim())) throw new Error();
+      await Promise.all(['games','provider_orders','package_overrides','profiles'].map(name =>
+        query(table(name).select('*', { head: true }).limit(1))));
+    }
+    res.json({ ready: true });
+  } catch {
+    res.status(503).json({ ready: false });
+  }
 });
 
 // Mount API modules
@@ -103,7 +121,7 @@ app.use((err, req, res, next) => {
   res.status(status).json({
     success: false,
     code: err.code || 'INTERNAL_ERROR',
-    message: err.message || 'Internal Server Error',
+    message: hosted && status === 500 ? 'Internal Server Error' : err.message || 'Internal Server Error',
   });
 });
 

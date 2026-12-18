@@ -29,6 +29,6 @@ test('payment polling cannot exhaust homepage, admin or checkout quotas', async 
   const admin = await get('admin/overview');
   assert.equal(admin.status, 401);
   assert.equal(admin.headers.get('ratelimit-remaining'), '89');
-  const health = await get('health');
-  assert.equal(health.headers.get('ratelimit-remaining'), '199');
+  assert.equal((await get('health')).headers.get('ratelimit-remaining'), null);
+  assert.equal((await get('users/me')).headers.get('ratelimit-remaining'), '199');
 });

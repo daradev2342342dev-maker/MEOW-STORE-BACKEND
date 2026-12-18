@@ -1,3 +1,5 @@
+import { hosted, query, table } from '../config/hosted.js';
+import { readAll } from '../orders/localOrders.js';
 import express from 'express';
 import { getSupabaseOrThrow } from '../config/supabase.js';
 import { authenticate } from '../middleware/auth.js';
@@ -19,7 +21,16 @@ router.get('/orders/my', authenticate, async (req, res, next) => {
       .eq('customer_id', req.user.id)
       .order('created_at', { ascending: false });
     if (error) throw error;
-    res.json({ success: true, data });
+    const orders = hosted
+      ? (await query(table('provider_orders').select('payload').eq('payload->>customer_id', req.user.id)
+          .order('created_at', { ascending: false }).limit(200))).map(row => row.payload)
+      : Object.values(await readAll()).filter(o => o.customer_id === req.user.id);
+    const live = orders.map(({ id, order_number, created_at, total_amount, currency, payment_status,
+      topup_status, product_name, game_name, game_slug }) => ({
+      id, order_number, created_at, total_amount, currency, payment_status, topup_status,
+      games: { name: game_name, slug: game_slug }, products: { name: product_name },
+    }));
+    res.json({ success: true, data: [...data, ...live].sort((a,b) => Date.parse(b.created_at) - Date.parse(a.created_at)) });
   } catch (err) {
     next(err);
   }
@@ -58,10 +69,11 @@ router.patch('/notifications/:id/read', authenticate, async (req, res, next) => 
 });
 
 // POST /api/support/tickets
-router.post('/support/tickets', async (req, res, next) => {
+router.post('/support/tickets', (req, res, next) => req.headers.authorization ? authenticate(req,res,next) : next(), async (req, res, next) => {
   try {
     const supabase = getSupabaseOrThrow();
-    const { customerEmail, category = 'GENERAL', subject, message, customerId = null } = req.body;
+    const { customerEmail, category = 'GENERAL', subject, message } = req.body;
+    const customerId = req.user?.id || null;
     if (!customerEmail || !subject || !message) {
       return res.status(400).json({ success: false, message: 'Email, subject, and message are required' });
     }

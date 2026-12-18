@@ -28,8 +28,8 @@ const sections = {
   orders: ['orders', 'order_number,total_amount,payment_status,topup_status,created_at'],
 };
 
-function localRows(section) {
-  return Object.values(readAll()).map(o => section === 'payments'
+async function localRows(section) {
+  return Object.values(await readAll()).map(o => section === 'payments'
     ? { transaction_ref: o.order_number, payment_method_code: o.payment_method_code, amount: o.total_amount,
         currency: o.currency, status: o.payment_status, created_at: o.created_at }
     : { order_number: o.order_number, total_amount: o.total_amount, payment_status: o.payment_status,
@@ -45,7 +45,7 @@ router.get('/admin/records/:section', async (req, res, next) => {
     const { data, error } = await getSupabaseOrThrow().from(table).select(fields).order(date, { ascending: false }).limit(200);
     if (error) throw error;
     if (['orders', 'payments'].includes(section)) {
-      data.push(...localRows(section));
+      data.push(...await localRows(section));
       data.sort((a,b) => Date.parse(b.created_at) - Date.parse(a.created_at));
     }
     res.json({ success: true, data: data.slice(0, 200) });
@@ -74,7 +74,7 @@ router.get('/admin/overview', async (req, res, next) => {
 
     for (const result of results) if (result.error) throw result.error;
     const [{ count: totalOrders }, { count: totalCustomers }, { data: recentOrders }] = results;
-    const local = localRows('orders');
+    const local = await localRows('orders');
     const { data: paidOrders, error: paidError } = await supabase
       .from('orders')
       .select('total_amount')
@@ -155,7 +155,7 @@ async function editProvider(req, res, next, action) {
     if (action === 'edit' && (!req.body || typeof req.body !== 'object' || Array.isArray(req.body))) {
       return res.status(400).json({ message: 'Expected package fields.' });
     }
-    const data = updateLivePackage(base, action === 'edit' ? req.body : action);
+    const data = await updateLivePackage(base, action === 'edit' ? req.body : action);
     res.json({ success: true, data });
   } catch (err) { next(err); }
 }

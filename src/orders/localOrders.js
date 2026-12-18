@@ -1,3 +1,4 @@
+import { hosted, table, query } from '../config/hosted.js';
 import fs from 'fs';
 import path from 'path';
 import { getCutLuyPayment } from '../integrations/cutluy.js';
@@ -6,7 +7,22 @@ import { checkProviderOrder, createProviderOrder } from '../integrations/vngzz2g
 const filePath = path.join(process.cwd(), 'data', 'local-orders.json');
 const inflight = new Set();
 
-export function readAll() {
+export async function readAll(pendingOnly = false) {
+  if (hosted) {
+    const result = {};
+    for (let start = 0; ; start += 500) {
+      let req = table('provider_orders').select('order_number,payload').order('order_number').range(start, start + 499);
+      if (pendingOnly) req = req.or('payload->>payment_status.eq.PENDING,payload->>topup_status.eq.PROCESSING')
+        .not('payload->>payment_id','is',null);
+      const rows = await query(req);
+      for (const row of rows) result[row.order_number] = row.payload;
+      if (rows.length < 500) return result;
+    }
+  }
+  return readFile();
+}
+
+function readFile() {
   try {
     return JSON.parse(fs.readFileSync(filePath, 'utf8'));
   } catch (err) {
@@ -21,21 +37,42 @@ function writeAll(orders) {
   fs.renameSync(filePath + '.tmp', filePath);
 }
 
-export function saveLocalOrder(order) {
-  const orders = readAll();
+export async function saveLocalOrder(order) {
+  if (hosted) {
+    await query(table('provider_orders').insert({ order_number: order.order_number, payload: order }));
+    return order;
+  }
+  const orders = readFile();
   orders[order.order_number] = order;
   writeAll(orders);
   return order;
 }
 
-export function getLocalOrder(orderNumber) {
-  const orders = readAll();
+export async function getLocalOrder(orderNumber) {
+  if (hosted) {
+    const row = await query(table('provider_orders').select('payload').eq('order_number',orderNumber).maybeSingle());
+    return row?.payload || null;
+  }
+  const orders = readFile();
   return Object.hasOwn(orders, orderNumber) ? orders[orderNumber] : null;
 }
 
-export function updateLocalOrder(orderNumber, patch) {
-  const orders = readAll();
-  if (!orders[orderNumber]) return null;
+export async function updateLocalOrder(orderNumber, patch, expectedState) {
+  if (hosted) {
+    // Compare revisions so a webhook and a poll cannot both submit the same top-up.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const row = await query(table('provider_orders').select('payload,revision').eq('order_number', orderNumber).single());
+      if (expectedState && row.payload.topup_status !== expectedState) return null;
+      if (patch.payment_id && row.payload.payment_id && patch.payment_id !== row.payload.payment_id) throw new Error('Payment conflict');
+      const payload = { ...row.payload, ...patch, updated_at: new Date().toISOString() };
+      const updated = await query(table('provider_orders').update({ payload, revision: row.revision + 1 })
+        .eq('order_number', orderNumber).eq('revision',row.revision).select('revision'));
+      if (updated.length) return payload;
+    }
+    throw Object.assign(new Error('Order changed. Retry.'), { statusCode: 409 });
+  }
+  const orders = readFile();
+  if (!orders[orderNumber] || (expectedState && orders[orderNumber].topup_status !== expectedState)) return null;
   orders[orderNumber] = { ...orders[orderNumber], ...patch, updated_at: new Date().toISOString() };
   writeAll(orders);
   return orders[orderNumber];
@@ -72,31 +109,32 @@ function recordResult(order, result) {
     provider_transaction_id: transaction || order.provider_transaction_id || null,
     provider_response: result,
     completed_at: state === 'SUCCESS' ? new Date().toISOString() : null,
-  });
+  }, 'PROCESSING');
 }
 
 export async function fulfillLocalOrder(orderNumber, payment) {
-  const order = getLocalOrder(orderNumber);
+  const order = await getLocalOrder(orderNumber);
   if (!matchesPayment(order, payment) || order.payment_id !== payment.id ||
       order.topup_status !== 'PENDING_PAYMENT' || inflight.has(orderNumber)) return order;
   if (['failed', 'expired'].includes(payment.status)) {
-    return updateLocalOrder(orderNumber, { payment_status: payment.status.toUpperCase() });
+    return (await updateLocalOrder(orderNumber, { payment_status: payment.status.toUpperCase() }, 'PENDING_PAYMENT')) || getLocalOrder(orderNumber);
   }
   if (payment.status !== 'paid') return order;
   if (!order.provider_product_code || !order.game_code || !order.player_info?.player_id || order.quantity !== 1) {
     return updateLocalOrder(orderNumber, { payment_status: 'PAID', topup_status: 'MANUAL_REVIEW' });
   }
   // Persist the claim before submitting. Retries may check the reference, never submit it twice.
-  updateLocalOrder(orderNumber, { topup_status: 'PROCESSING', payment_status: 'PAID', submitted_at: new Date().toISOString() });
+  const claimed = await updateLocalOrder(orderNumber, { topup_status: 'PROCESSING', payment_status: 'PAID', submitted_at: new Date().toISOString() }, 'PENDING_PAYMENT');
+  if (!claimed) return getLocalOrder(orderNumber);
   inflight.add(orderNumber);
   try {
     const result = await createProviderOrder({
       gameCode: order.game_code, productCode: order.provider_product_code,
       gameUserId: order.player_info.player_id, serverId: order.player_info.server_id, reference: orderNumber,
     });
-    return recordResult(order, result);
+    return await recordResult(order, result);
   } catch (err) {
-    return updateLocalOrder(orderNumber, { topup_status: 'MANUAL_REVIEW', provider_error: err.message });
+    return updateLocalOrder(orderNumber, { topup_status: 'MANUAL_REVIEW', provider_error: err.message }, 'PROCESSING');
   } finally {
     inflight.delete(orderNumber);
   }
@@ -116,7 +154,7 @@ export async function reconcileOrder(order) {
   }
   inflight.add(ref);
   try {
-    return recordResult(order, await checkProviderOrder(ref));
+    return await recordResult(order, await checkProviderOrder(ref));
   } finally {
     inflight.delete(ref);
   }
@@ -125,10 +163,10 @@ export async function reconcileOrder(order) {
 export function startReconciliation() {
   async function tick() {
     try {
-      const orders = Object.values(readAll()).filter(o => o.payment_id &&
+      const orders = Object.values(await readAll(true)).filter(o => o.payment_id &&
         (o.payment_status === 'PENDING' || o.topup_status === 'PROCESSING'));
       for (let i = 0; i < orders.length; i += 4) {
-        const results = await Promise.allSettled(orders.slice(i, i + 4).map(o => reconcileOrder(getLocalOrder(o.order_number))));
+        const results = await Promise.allSettled(orders.slice(i, i + 4).map(async o => reconcileOrder(await getLocalOrder(o.order_number))));
         if (results.some(r => r.status === 'rejected')) console.warn('Order status check failed. Will retry.');
       }
     } catch {
