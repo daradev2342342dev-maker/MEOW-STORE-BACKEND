@@ -1,13 +1,17 @@
+import 'dotenv/config';
 import { startReconciliation } from './orders/localOrders.js';
-import dotenv from 'dotenv';
 import app from './app.js';
 
-dotenv.config();
+// Only npm run dev opts into loopback. The hosted entry point always binds all IPv4 interfaces.
+const local = process.argv.includes('--local') && !process.env.RENDER && process.env.NODE_ENV !== 'production';
+const port = Number(process.env.PORT || (local ? 5050 : 10000));
+if (!Number.isInteger(port) || port < 0 || port > 65535) {
+  throw new Error('PORT must be a valid TCP port');
+}
 
-const PORT = process.env.PORT || 5050;
-
-const host = process.env.NODE_ENV === 'production' || process.env.RENDER === 'true' ? '0.0.0.0' : 'localhost';
-app.listen(PORT, host, () => {
+const host = local ? 'localhost' : '0.0.0.0';
+const server = app.listen(port, host, () => {
+  const address = server.address();
+  console.log('MEOW STORE API listening on ' + address.address + ':' + address.port);
   startReconciliation();
-  console.log(`🐾 MEOW STORE API running on port ${PORT}`);
 });
