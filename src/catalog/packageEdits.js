@@ -53,6 +53,9 @@ export function validateFields(input, provider) {
       case 'display_order':
         if (!Number.isInteger(value) || value < 0 || value > 2147483647) invalid(key);
         break;
+      case 'sku':
+        if (provider || typeof value !== 'string' || !value.startsWith('api:') || value.length > 100) invalid(key);
+        break;
       case 'game_id':
         if (provider || typeof value !== 'string' || !value.trim()) invalid(key);
         break;

@@ -1,4 +1,4 @@
-import { findProviderPackage } from '../catalog/livePackages.js';
+import { findProviderPackage, findLiveProduct } from '../catalog/livePackages.js';
 import { updateLivePackage, validateFields } from '../catalog/packageEdits.js';
 import express from 'express';
 import { getSupabaseOrThrow, isSupabaseConfigured } from '../config/supabase.js';
@@ -22,7 +22,7 @@ const sections = {
   customers: ['profiles', 'full_name,email,status,created_at'],
   payments: ['payments', 'transaction_ref,payment_method_code,amount,currency,status,created_at'],
   announcements: ['promotions', 'title,discount_text,is_active,start_date,end_date,created_at'],
-  support: ['support_tickets', 'ticket_number,subject,category,status,created_at'],
+  support: ['support_tickets', 'ticket_number,customer_email,subject,category,status,created_at,support_messages(message,is_staff_reply,created_at)'],
   logs: ['admin_logs', 'action,target_table,created_at'],
   settings: ['site_content', 'section_key,content,updated_at'],
   orders: ['orders', 'order_number,total_amount,payment_status,topup_status,created_at'],
@@ -163,14 +163,31 @@ async function editProvider(req, res, next, action) {
 router.delete('/admin/products/:id/overrides', requireRole('SUPER_ADMIN', 'ADMIN'), (req, res, next) =>
   editProvider(req, res, next, null));
 
+async function validateMapping(gameId, sku) {
+  const product = await findLiveProduct(sku);
+  if (product) {
+    if (!isSupabaseConfigured && DEV_FALLBACK_GAMES.some(g => g.id === gameId && g.slug === product.games.slug)) return;
+    if (isSupabaseConfigured) {
+      const { data, error } = await getSupabaseOrThrow().from('games').select('slug').eq('id',gameId).maybeSingle();
+      if (error) throw error;
+      if (data?.slug === product.games.slug) return;
+    }
+  }
+  throw Object.assign(new Error('Choose an active provider package from the same game.'), { statusCode: 400 });
+}
+
 // POST /api/admin/products
 router.post('/admin/products', requireRole('SUPER_ADMIN', 'ADMIN'), async (req, res, next) => {
   try {
+    req.body = validateFields(req.body, false);
+    if (!req.body.name || !req.body.selling_price || !req.body.game_id) return res.status(400).json({ message: 'Game, name and selling price are required.' });
+    if (req.body.sku) await validateMapping(req.body.game_id, req.body.sku);
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.body.game_id || '');
     if (!isSupabaseConfigured || !isUuid) {
       const created = { id: `dev-${Date.now()}`, ...req.body, product_packages: { name: 'Popular', slug: 'popular' } };
       const game = DEV_FALLBACK_GAMES.find((g) => g.id === req.body.game_id);
-      if (game) game.products.push(created);
+      if (!game) return res.status(404).json({ message: 'Game not found.' });
+      game.products.push(created);
       return res.status(201).json({ success: true, data: created });
     }
     const supabase = getSupabaseOrThrow();
@@ -195,6 +212,7 @@ router.put('/admin/products/:id', requireRole('SUPER_ADMIN', 'ADMIN'), async (re
       if (!target) return res.status(400).json({ message: 'Game not found' });
       const index = source.products.findIndex(p => p.id === req.params.id);
       const updated = { ...source.products[index], ...req.body, game_id: target.id };
+      if (updated.sku?.startsWith('api:')) await validateMapping(target.id,updated.sku);
       if (source === target) source.products[index] = updated;
       else {
         source.products.splice(index, 1);
@@ -203,6 +221,12 @@ router.put('/admin/products/:id', requireRole('SUPER_ADMIN', 'ADMIN'), async (re
       return res.json({ success: true, data: updated });
     }
     const supabase = getSupabaseOrThrow();
+    if (req.body.sku || req.body.game_id) {
+      const { data: current, error: lookup } = await supabase.from('products').select('game_id,sku').eq('id', req.params.id).single();
+      if (lookup) throw lookup;
+      const sku = req.body.sku || current.sku;
+      if (sku?.startsWith('api:')) await validateMapping(req.body.game_id || current.game_id, sku);
+    }
     const { data, error } = await supabase
       .from('products')
       .update(req.body)
@@ -224,7 +248,7 @@ router.post('/admin/products/:id/duplicate', requireRole('SUPER_ADMIN', 'ADMIN')
       for (const g of DEV_FALLBACK_GAMES) {
         const orig = g.products.find((p) => p.id === req.params.id);
         if (orig) {
-          const copy = { ...orig, id: `dev-${Date.now()}`, name: `${orig.name} (Copy)` };
+          const copy = { ...orig, sku: null, is_available: false, id: `dev-${Date.now()}`, name: `${orig.name} (Copy)` };
           g.products.push(copy);
           return res.status(201).json({ success: true, data: copy });
         }
@@ -237,7 +261,7 @@ router.post('/admin/products/:id/duplicate', requireRole('SUPER_ADMIN', 'ADMIN')
     const { id, created_at, updated_at, sku, ...rest } = orig;
     const { data, error } = await supabase
       .from('products')
-      .insert({ ...rest, name: `${orig.name} (Copy)`, sku: sku ? `${sku}-COPY-${Date.now().toString().slice(-4)}` : null })
+      .insert({ ...rest, name: `${orig.name} (Copy)`, sku: null, is_available: false })
       .select()
       .single();
     if (error) throw error;

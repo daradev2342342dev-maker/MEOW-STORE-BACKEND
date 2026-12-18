@@ -187,7 +187,7 @@ router.get('/games', async (req, res, next) => {
 async function publicGame(game) {
   const result = await withLivePackages(game);
   return { ...result, products: result.products.filter(p => p.is_available !== false)
-    .map(({ cost_price, provider_product_code, ...product }) => product) };
+    .map(({ cost_price, provider_product_code, sku, ...product }) => product) };
 }
 
 // GET /api/games/:slug
@@ -350,8 +350,8 @@ export async function loadCatalog(admin = false, gameId) {
   const selected = games.filter(g => (admin || g.is_active !== false) && (!gameId || g.id === gameId));
   const hydrated = await Promise.all(selected.map(withLivePackages));
   const products = hydrated.flatMap(g => g.products.filter(p => admin || p.is_available !== false)
-    .map(({ cost_price, provider_product_code, ...p }) => ({
-      ...p, ...(admin ? {cost_price, provider_product_code} : {}),
+    .map(({ cost_price, provider_product_code, sku, ...p }) => ({
+      ...p, ...(admin ? {cost_price, provider_product_code, sku} : {}),
       game_id: g.id, games: { name: g.name, slug: g.slug }, providerManaged: p.id.startsWith('api:')
     })));
   return { games: hydrated.map(({products, ...game}) => game), products };

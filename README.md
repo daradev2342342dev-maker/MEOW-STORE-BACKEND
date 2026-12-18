@@ -18,7 +18,7 @@ Use Node.js 24 and npm. Run the following from the repository root.
 - Set FRONTEND_URL to the storefront origin without a trailing slash. Point the frontend's VITE_API_URL to the deployed backend URL ending in /api.
 - Configure Supabase, VNGZZ, CutLuy and any enabled ABA integrations through the host's secret settings. Replace placeholder encryption and webhook secrets. Keep the Supabase service role key on the server.
 - Render automatically uses Supabase for provider orders and package overrides. On other hosts set STORE_STORAGE=supabase. Local development uses data files by default. Historical local files are not imported automatically.
-- Apply supabase/migrations/004_hosted_store.sql after the base migrations. Existing installations with migrations 001?003 should run only 004. Choose a trusted confirmed user in Supabase Auth and assign the ADMIN role_id to that user's profile. New accounts receive CUSTOMER.
+- Apply supabase/migrations/004_hosted_store.sql after the base migrations. After 004, run supabase/migrations/005_store_consistency.sql to add missing game fields and restrict notification and ticket updates. Apply only missing migrations on existing databases. Choose a trusted confirmed user in Supabase Auth and assign the ADMIN role_id to that user's profile. New accounts receive CUSTOMER.
 - Use [Render Blueprints](https://render.com/docs/blueprint-spec) with render.yaml in this repository. The default free plan is for staging. [Free services can sleep](https://render.com/docs/free), so use an always-on service before processing real payments.
 - On Render use a Web Service with the repository root as its working directory, build command `npm ci`, start command `npm start`, and health check path `/api/health`. The startup log prints the actual listening address.
 - Check GET /api/ready separately for database and payment configuration before opening the store. Verify GET /api/products and an authenticated admin login separately.
@@ -27,6 +27,6 @@ Use Node.js 24 and npm. Run the following from the repository root.
 
 ## CutLuy and automatic top-ups
 
-For live provider packages, create an order through POST /api/checkout before requesting KHQR. Supply the order number as referenceId to POST /api/khqr/cutluy-create. The server uses the stored USD total and reuses the payment for that order. Products without provider codes cannot be fulfilled automatically.
+For live provider packages, create an order through POST /api/checkout before requesting KHQR. Supply the order number as referenceId to POST /api/khqr/cutluy-create. The server uses the stored USD total and reuses the payment for that order. Select a provider package for each custom listing. Its SKU stores the linked provider ID. KHQR checkout requires an available delivery package from the same game.
 
 Configure the payment.completed event for https://YOUR-HOST/api/webhooks/cutluy and set CUTLUY_WEBHOOK_SECRET to the endpoint signing secret from the [CutLuy dashboard](https://cutluy.com/docs). An always-running server checks linked payments and pending deliveries every 15 seconds, including after a browser closes. Keep an instance running. Review historical orders without payment IDs separately. Confirm the provider reference before handling a manual review to avoid duplicate fulfillment.

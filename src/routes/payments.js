@@ -283,7 +283,7 @@ router.get('/khqr/cutluy-status/:paymentId', async (req, res, next) => {
     }
     const current = await fulfillLocalOrder(reference, payment);
     res.set('Cache-Control', 'no-store').json({ success: true, data: {
-      id: payment.id, status: payment.status, topup_status: current.topup_status,
+      id: payment.id, status: payment.status, topup_status: current?.topup_status || 'PROCESSING',
       provider_transaction_id: current?.provider_transaction_id,
     } });
   } catch (err) { next(err); }

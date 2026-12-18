@@ -115,6 +115,15 @@ router.post('/checkout', (req, res, next) => req.headers.authorization ? authent
       return res.status(404).json({ success: false, message: 'Product not found or unavailable' });
     }
 
+    if (!['ABA_KHQR', 'ABA_PAYWAY'].includes(paymentMethodCode)) return res.status(400).json({ message: 'Unknown payment method.' });
+    if (!String(product.id).startsWith('api:') && paymentMethodCode === 'ABA_KHQR') {
+      const source = await findLiveProduct(product.sku);
+      if (!source || source.games.slug !== product.games?.slug) {
+        return res.status(409).json({ message: 'This package is unavailable for automatic top-up.' });
+      }
+      product = { ...product, provider_product_code: source.provider_product_code, game_code: source.game_code };
+    }
+
     let coupon = null;
     if (couponCode) {
       const { data: cData } = await supabase
@@ -123,6 +132,7 @@ router.post('/checkout', (req, res, next) => req.headers.authorization ? authent
         .eq('code', couponCode.trim().toUpperCase())
         .eq('is_active', true)
         .maybeSingle();
+      if (!cData) return res.status(400).json({ message: 'Invalid or inactive coupon.' });
       coupon = cData;
     }
 
@@ -134,8 +144,8 @@ router.post('/checkout', (req, res, next) => req.headers.authorization ? authent
 
     const orderNumber = generateOrderNumber();
 
-    // If using fallback catalog product (non-UUID), return order directly for payment
-    if (String(product.id).startsWith('api:') || String(product.id).length < 30) {
+    // Use the same payment and fulfillment path for direct and mapped provider packages.
+    if (product.provider_product_code || String(product.id).startsWith('api:')) {
       if (quantity !== 1 || totals.totalAmount < 0.01 || paymentMethodCode !== 'ABA_KHQR' ||
           !product.provider_product_code || !product.game_code) {
         return res.status(400).json({ message: 'Invalid package, price or payment method.' });
@@ -219,16 +229,13 @@ router.post('/checkout', (req, res, next) => req.headers.authorization ? authent
 
 // GET /api/tracking/:orderNumber (Public order tracking with masked player ID)
 function maskPlayerInfo(playerInfo = {}) {
-  const maskedPlayerInfo = { ...playerInfo };
-  if (maskedPlayerInfo.player_id && String(maskedPlayerInfo.player_id).length > 4) {
-    const pid = String(maskedPlayerInfo.player_id);
-    maskedPlayerInfo.player_id = `${pid.slice(0, 2)}****${pid.slice(-2)}`;
-  }
-  return maskedPlayerInfo;
+  const id = String(playerInfo?.player_id || '');
+  return { player_id: id.length > 4 ? id.slice(0, 2) + '****' + id.slice(-2) : '****' };
 }
 
 router.get('/tracking/:orderNumber', async (req, res, next) => {
   try {
+    res.set('Cache-Control','no-store');
     const local = await getLocalOrder(req.params.orderNumber.trim().toUpperCase());
     if (local) {
       return res.json({

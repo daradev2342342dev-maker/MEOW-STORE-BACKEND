@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { hosted, query, table } from '../config/hosted.js';
 import { readAll } from '../orders/localOrders.js';
 import express from 'express';
@@ -68,17 +69,26 @@ router.patch('/notifications/:id/read', authenticate, async (req, res, next) => 
   }
 });
 
+router.get('/support/tickets/my', authenticate, async (req, res, next) => {
+  try {
+    const tickets = await query(table('support_tickets')
+      .select('ticket_number,subject,status,created_at,support_messages(message,is_staff_reply,created_at)')
+      .eq('customer_id',req.user.id).order('created_at',{ ascending:false }).limit(100));
+    res.json({ success: true, data: tickets });
+  } catch (err) { next(err); }
+});
+
 // POST /api/support/tickets
 router.post('/support/tickets', (req, res, next) => req.headers.authorization ? authenticate(req,res,next) : next(), async (req, res, next) => {
   try {
     const supabase = getSupabaseOrThrow();
     const { customerEmail, category = 'GENERAL', subject, message } = req.body;
-    const customerId = req.user?.id || null;
-    if (!customerEmail || !subject || !message) {
+    const customerId = req.user?.id === 'dev-admin' ? null : req.user?.id || null;
+    if (![customerEmail,subject,message].every(v => typeof v === 'string' && v.trim()) || subject.length > 200 || customerEmail.length > 255 || message.length > 8000) {
       return res.status(400).json({ success: false, message: 'Email, subject, and message are required' });
     }
 
-    const ticketNumber = `TKT-${Date.now().toString().slice(-6)}`;
+    const ticketNumber = `TKT-${randomUUID().slice(0, 18)}`;
     const { data: ticket, error } = await supabase
       .from('support_tickets')
       .insert({
@@ -93,13 +103,17 @@ router.post('/support/tickets', (req, res, next) => req.headers.authorization ? 
 
     if (error) throw error;
 
-    await supabase.from('support_messages').insert({
+    const { error: messageError } = await supabase.from('support_messages').insert({
       ticket_id: ticket.id,
       sender_id: customerId,
       is_staff_reply: false,
       message,
     });
 
+    if (messageError) {
+      await supabase.from('support_tickets').delete().eq('id',ticket.id);
+      throw messageError;
+    }
     res.status(201).json({ success: true, data: ticket });
   } catch (err) {
     next(err);

@@ -93,13 +93,15 @@ app.get('/api/health', (req, res) => {
 app.get('/api/ready', async (req, res) => {
   try {
     if (hosted) {
-      if (!['FRONTEND_URL','VNGZZ_API_KEY','CUTLUY_API_KEY','CUTLUY_WEBHOOK_SECRET'].every(k => process.env[k]?.trim())) throw new Error();
+      const missing = ['FRONTEND_URL','VNGZZ_API_KEY','CUTLUY_API_KEY','CUTLUY_WEBHOOK_SECRET',
+        'SUPABASE_URL','SUPABASE_SERVICE_ROLE_KEY'].filter(key => !process.env[key]?.trim());
+      if (missing.length) return res.status(503).json({ ready: false, code: 'MISSING_CONFIGURATION', missing });
       await Promise.all(['games','provider_orders','package_overrides','profiles'].map(name =>
         query(table(name).select('*', { head: true }).limit(1))));
     }
     res.json({ ready: true });
   } catch {
-    res.status(503).json({ ready: false });
+    res.status(503).json({ ready: false, code: 'DATABASE_UNAVAILABLE' });
   }
 });
 

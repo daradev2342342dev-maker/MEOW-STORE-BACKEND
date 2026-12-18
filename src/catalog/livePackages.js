@@ -62,17 +62,24 @@ export async function liveProductsForCode(gameCode) {
   return products;
 }
 
+export function linkStoreProducts(store, live) {
+  const available = new Set(live.filter(p => p.is_available).map(p => p.id));
+  return store.map(p => ({ ...p, can_top_up: available.has(p.sku) }));
+}
+
 export async function withLivePackages(game) {
   if (!game) return game;
   const gameCode = game.game_code || gameCodeForSlug(game.slug);
-  if (!gameCode) return game;
+  const store = game.products || [];
+  if (!gameCode) return { ...game, products: linkStoreProducts(store, []) };
   let products;
   try {
     products = await liveProductsForCode(gameCode);
   } catch {
-    return { ...game, game_code: gameCode, providerUnavailable: true };
+    return { ...game, products: linkStoreProducts(store, []), game_code: gameCode, providerUnavailable: true };
   }
-  return { ...game, game_code: gameCode, products: [...(game.products || []), ...await applyEdits(products)]
+  const live = await applyEdits(products);
+  return { ...game, game_code: gameCode, products: [...linkStoreProducts(store, live), ...live]
     .sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0)) };
 }
 

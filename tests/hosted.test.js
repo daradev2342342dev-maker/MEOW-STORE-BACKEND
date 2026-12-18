@@ -37,6 +37,10 @@ test('Render readiness, CORS and Supabase persistence with competing workers', a
   const ready = await local(api + '/ready', { headers: { origin: 'https://shop.example.invalid' } });
   assert.equal(ready.status,200);
   assert.equal(ready.headers.get('access-control-allow-origin'), 'https://shop.example.invalid');
+  delete process.env.CUTLUY_WEBHOOK_SECRET;
+  const incomplete = await local(api + '/ready');
+  assert.equal(incomplete.status,503);
+  assert.deepEqual((await incomplete.json()).missing,['CUTLUY_WEBHOOK_SECRET']);
   const denied = await local(api + '/admin/overview', { headers: { origin: 'https://other.invalid', 'x-dev-admin': 'true' } });
   assert.equal(denied.status,401);
   assert.equal(denied.headers.get('access-control-allow-origin'),null);

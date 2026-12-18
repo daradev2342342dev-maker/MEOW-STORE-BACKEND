@@ -35,7 +35,7 @@ INSERT INTO payment_methods (code, name, description, is_active, display_order) 
   ('ABA_PAYWAY', 'ABA PayWay', 'Pay securely via ABA PayWay Checkout', TRUE, 2)
 ON CONFLICT (code) DO NOTHING;
 
--- Games (All 8 Popular Games)
+-- Games
 INSERT INTO games (name, slug, publisher, description, image_url, is_featured, is_popular, is_active, display_order) VALUES
   ('Mobile Legends KH', 'mobile-legends', 'Moonton', 'Instant MLBB Diamonds & Weekly Diamond Pass.', '/images/mobile-legends.jpg', TRUE, TRUE, TRUE, 1),
   ('Magic Chess', 'magic-chess', 'Moonton', 'Instant Magic Chess: Go Go Diamonds & Passes.', '/images/magic-chess.jpg', TRUE, TRUE, TRUE, 2),
@@ -46,26 +46,19 @@ INSERT INTO games (name, slug, publisher, description, image_url, is_featured, i
   ('Mobile Legends SG/MY', 'mobile-legends-sgmy', 'Moonton', 'Instant MLBB SG/MY Diamonds & Weekly Diamond Pass.', '/images/mobile-legends-sgmy.jpg', TRUE, TRUE, TRUE, 7),
   ('Mobile Legends PH', 'mobile-legends-ph', 'Moonton', 'Instant MLBB PH Diamonds & Weekly Diamond Pass.', '/images/mobile-legends-ph.jpg', TRUE, TRUE, TRUE, 8),
   ('Roblox SEND', 'roblox-send', 'Roblox Corp', 'Robux sent straight to your Roblox username.', '/images/roblox-send.jpg', TRUE, TRUE, TRUE, 9)
-ON CONFLICT (slug) DO UPDATE SET
-  name = EXCLUDED.name,
-  description = EXCLUDED.description,
-  image_url = EXCLUDED.image_url,
-  is_featured = EXCLUDED.is_featured,
-  is_popular = EXCLUDED.is_popular,
-  is_active = EXCLUDED.is_active,
-  display_order = EXCLUDED.display_order;
+ON CONFLICT (slug) DO NOTHING;
 
 -- Game Account Fields
 INSERT INTO game_account_fields (game_id, field_key, field_label, field_type, placeholder, is_required, display_order)
-SELECT id, 'player_id', 'Player ID (User ID)', 'text', 'e.g. 123456789', TRUE, 1 FROM games WHERE slug = 'mobile-legends'
+SELECT id, 'player_id', 'Player ID (User ID)', 'text', 'e.g. 123456789', TRUE, 1 FROM games WHERE slug IN ('mobile-legends','mobile-legends-sgmy','mobile-legends-ph','magic-chess')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO game_account_fields (game_id, field_key, field_label, field_type, placeholder, is_required, display_order)
-SELECT id, 'server_id', 'Server ID (Zone ID)', 'text', 'e.g. 1234', TRUE, 2 FROM games WHERE slug = 'mobile-legends'
+SELECT id, 'server_id', 'Server ID (Zone ID)', 'text', 'e.g. 1234', TRUE, 2 FROM games WHERE slug IN ('mobile-legends','mobile-legends-sgmy','mobile-legends-ph','magic-chess')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO game_account_fields (game_id, field_key, field_label, field_type, placeholder, is_required, display_order)
-SELECT id, 'player_id', 'Roblox Username', 'text', 'e.g. Builderman', TRUE, 1 FROM games WHERE slug = 'roblox-send'
+SELECT id, 'player_id', 'Roblox Username', 'text', 'e.g. Builderman', TRUE, 1 FROM games WHERE slug IN ('roblox-send','roblox-gift-card')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO game_account_fields (game_id, field_key, field_label, field_type, placeholder, is_required, display_order)

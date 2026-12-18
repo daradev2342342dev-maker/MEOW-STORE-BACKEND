@@ -21,6 +21,10 @@ test('checkout to KHQR to delivery, including retries and asynchronous completio
   const fetchLocal = globalThis.fetch;
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     if (String(url).startsWith('http://127.0.0.1:')) return fetchLocal(url, options);
+    if (String(url).includes('/products?')) return Response.json([{
+      id: '00000000-0000-0000-0000-000000000001', game_id: 'game', games: { slug: 'mobile-legends' },
+      sku: 'api:mlbb:sku', name: 'Custom', selling_price: 1.25,
+    }]);
     const rows = String(url).includes('/games?') ? [{ id: 'game', name: 'Mobile Legends', slug: 'mobile-legends' }] : [];
     return Response.json(rows);
   });
@@ -57,6 +61,12 @@ test('checkout to KHQR to delivery, including retries and asynchronous completio
     method: 'POST', headers: { 'content-type': 'application/json', ...extra },
     body: JSON.stringify(payload, null, 2),
   });
+  const mapped = await post('checkout', { productId: '00000000-0000-0000-0000-000000000001',
+    playerInfo: { player_id: '123456', server_id: '55' } });
+  const saved = (await mapped.json()).data;
+  assert.equal(mapped.status,201);
+  assert.equal(saved.total_amount,1.25);
+  assert.equal((await getLocalOrder(saved.order_number)).provider_product_code,'sku');
   const checkout = await post('checkout', { productId: 'api:mlbb:sku', playerInfo: { player_id: '123456', server_id: '55' } });
   const response = await checkout.json();
   assert.equal(checkout.status, 201, response.message);

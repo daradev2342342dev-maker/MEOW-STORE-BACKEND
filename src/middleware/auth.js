@@ -24,11 +24,12 @@ export async function authenticate(req, res, next) {
       return res.status(401).json({ success: false, message: 'Invalid or expired token' });
     }
 
-    const { data: profile } = await supabaseAdmin
+    const { data: profile, error: profileError } = await supabaseAdmin
       .from('profiles')
       .select('id, email, full_name, status, roles(name)')
       .eq('id', user.id)
-      .single();
+      .maybeSingle();
+    if (profileError) return res.status(503).json({ message: 'Unable to load account permissions.' });
 
     if (profile?.status === 'DISABLED' || profile?.status === 'SUSPENDED') {
       return res.status(403).json({ success: false, message: 'Account is disabled or suspended' });

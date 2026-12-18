@@ -47,4 +47,13 @@ test('provider edits are shared by admin, storefront and checkout', async t => {
   assert.equal((await fetch(url + '/overrides', { headers, method: 'DELETE' })).status, 200);
   assert.equal((await findLiveProduct(id)).selling_price, 1.1);
   assert.equal((await game()).products[0].name, 'Starter');
+  const create = game_id => fetch(api + '/admin/products', { method: 'POST', headers,
+    body: JSON.stringify({ game_id, name: 'Custom', selling_price: 2, sku: id }) });
+  assert.equal((await create('mcgg-1')).status, 400);
+  assert.equal((await create((await game()).id)).status, 201);
+  const custom = async () => (await game()).products.find(p => p.name === 'Custom');
+  assert.equal((await custom()).can_top_up, true);
+  assert.equal((await custom()).sku, undefined);
+  await fetch(url + '/toggle', { headers, method: 'PATCH' });
+  assert.equal((await custom()).can_top_up, false);
 });
