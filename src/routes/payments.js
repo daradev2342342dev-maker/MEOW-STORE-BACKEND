@@ -7,7 +7,7 @@ import { submitTopUpToProvider } from '../providers/topupProvider.js';
 import { verifyHmacSignature } from '../utils/crypto.js';
 import { generateVngzzQr } from '../integrations/vngzz2game.js';
 import { createCutLuyPayment, getCutLuyPayment, verifyCutLuyWebhook } from '../integrations/cutluy.js';
-import { fulfillLocalOrder } from '../orders/localOrders.js';
+import { fulfillLocalOrder, getLocalOrder, matchesPayment, updateLocalOrder } from '../orders/localOrders.js';
 
 const router = express.Router();
 
@@ -244,48 +244,64 @@ router.post('/khqr/image', async (req, res) => {
   }
 });
 
-// POST /api/khqr/cutluy-create
+// Resolve prices from saved orders. CutLuy uses the same idempotency key on retries.
 router.post('/khqr/cutluy-create', async (req, res, next) => {
   try {
-    const { amount, referenceId } = req.body;
-    const payment = await createCutLuyPayment({ amount, referenceId });
-    const qrSvgUrl = payment.qr_string ? khqrImageUrl(payment.qr_string) : null;
-    res.json({ success: true, data: { ...payment, qr_svg_url: qrSvgUrl } });
-  } catch (err) {
-    next(err);
-  }
+    const { referenceId } = req.body;
+    const order = typeof referenceId === 'string' && getLocalOrder(referenceId);
+    if (!order?.provider_product_code || !order.game_code || !order.player_info?.player_id ||
+        order.quantity !== 1 || order.payment_method_code !== 'ABA_KHQR') {
+      return res.status(400).json({ message: 'Select a supported game package and verify the player ID first.' });
+    }
+    if (!order.payment_id && (order.payment_status !== 'PENDING' || order.topup_status !== 'PENDING_PAYMENT')) {
+      return res.status(409).json({ message: 'This order is no longer waiting for payment.' });
+    }
+    const payment = order.payment_id
+      ? await getCutLuyPayment(order.payment_id)
+      : await createCutLuyPayment({ amount: order.total_amount, referenceId });
+    if (!matchesPayment(getLocalOrder(referenceId), payment)) {
+      return res.status(502).json({ message: 'Payment details do not match the order.' });
+    }
+    if (!order.payment_id) updateLocalOrder(referenceId, { payment_id: payment.id });
+    const current = await fulfillLocalOrder(referenceId, payment);
+    res.json({ success: true, data: {
+      ...payment, topup_status: current.topup_status,
+      qr_svg_url: payment.qr_string ? khqrImageUrl(payment.qr_string) : null,
+    } });
+  } catch (err) { next(err); }
 });
 
-// GET /api/khqr/cutluy-status/:paymentId
 router.get('/khqr/cutluy-status/:paymentId', async (req, res, next) => {
   try {
-    const payment = await getCutLuyPayment(req.params.paymentId);
-    const reference = payment?.reference_id || payment?.referenceId || payment?.data?.reference_id;
-    const order = reference ? await fulfillLocalOrder(reference, payment) : null;
-    res.json({
-      success: true,
-      data: order ? { ...payment, topup_status: order.topup_status, provider_transaction_id: order.provider_transaction_id } : payment,
-    });
-  } catch (err) {
-    next(err);
-  }
+    const { paymentId } = req.params;
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(paymentId)) return res.sendStatus(400);
+    const payment = await getCutLuyPayment(paymentId);
+    const reference = payment?.reference_id;
+    const order = reference && getLocalOrder(reference);
+    if (!order || order.payment_id !== paymentId || !matchesPayment(order, payment)) {
+      return res.status(404).json({ message: 'Matching payment not found.' });
+    }
+    const current = await fulfillLocalOrder(reference, payment);
+    res.set('Cache-Control', 'no-store').json({ success: true, data: {
+      id: payment.id, status: payment.status, topup_status: current.topup_status,
+      provider_transaction_id: current.provider_transaction_id,
+    } });
+  } catch (err) { next(err); }
 });
 
-// POST /api/webhooks/cutluy
-router.post('/webhooks/cutluy', async (req, res) => {
-  const sig = req.get('X-CutLuy-Signature') || '';
-  const valid = verifyCutLuyWebhook(JSON.stringify(req.body), sig);
-  if (!valid) return res.status(400).send('invalid signature');
-  if (req.body?.type === 'payment.completed') {
-    const payment = req.body?.data?.payment || req.body?.data || {};
-    const reference = payment.reference_id || req.body?.data?.payment?.reference_id;
-    if (reference) {
-      fulfillLocalOrder(reference, { ...payment, status: payment.status || 'paid' }).catch((err) => {
-        console.error('Top-up fulfill failed:', err.message);
-      });
+router.post('/webhooks/cutluy', async (req, res, next) => {
+  try {
+    if (!verifyCutLuyWebhook(req.rawBody, req.get('X-CutLuy-Signature'))) return res.sendStatus(401);
+    if (req.body?.type === 'payment.completed') {
+      const payment = req.body.data?.payment;
+      const order = payment?.reference_id && getLocalOrder(payment.reference_id);
+      if (!order?.payment_id || !matchesPayment(order, payment) || payment.status !== 'paid') {
+        return res.sendStatus(409);
+      }
+      await fulfillLocalOrder(order.order_number, payment);
     }
-  }
-  return res.sendStatus(200);
+    res.sendStatus(200);
+  } catch (err) { next(err); }
 });
 
 export default router;

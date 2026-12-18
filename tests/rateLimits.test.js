@@ -13,7 +13,8 @@ test('payment polling cannot exhaust homepage, admin or checkout quotas', async 
   const get = path => fetch('http://127.0.0.1:' + server.address().port + '/api/' + path);
   for (let i = 0; i < 60; i++) {
     const response = await get('khqr/cutluy-status/test');
-    assert.equal(response.status, 200);
+    // An unlinked payment must not expose provider details.
+    assert.equal(response.status, 404);
     await response.json();
   }
   const blocked = await get('khqr/cutluy-status/test');

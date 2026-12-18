@@ -1,3 +1,4 @@
+import { checkPlayerId, validPlayer } from '../integrations/vngzz2game.js';
 import express from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import { getSupabaseOrThrow, isSupabaseConfigured } from '../config/supabase.js';
@@ -10,7 +11,7 @@ const router = express.Router();
 
 function generateOrderNumber() {
   const datePart = new Date().toISOString().slice(2, 10).replace(/-/g, '');
-  const randPart = Math.random().toString(36).substring(2, 7).toUpperCase();
+  const randPart = uuidv4().replaceAll('-', '').slice(0, 16).toUpperCase();
   return `MEOW-${datePart}-${randPart}`;
 }
 
@@ -133,6 +134,21 @@ router.post('/checkout', async (req, res, next) => {
 
     // If using fallback catalog product (non-UUID), return order directly for payment
     if (String(product.id).startsWith('api:') || String(product.id).length < 30) {
+      if (quantity !== 1 || totals.totalAmount < 0.01 || paymentMethodCode !== 'ABA_KHQR' ||
+          !product.provider_product_code || !product.game_code) {
+        return res.status(400).json({ message: 'Invalid package, price or payment method.' });
+      }
+      const player = String(playerInfo?.player_id || '').trim();
+      const server = String(playerInfo?.server_id || '').trim();
+      if (!player || player.length > 100 || server.length > 100 ||
+          (['mlbb','mlbb_sgmy','mlbb_ph','magic_chess_gogo'].includes(product.game_code) && !/^\d{1,8}$/.test(server))) {
+        return res.status(400).json({ message: 'Check the player and server IDs.' });
+      }
+      const slug = product.games.slug === 'roblox-gift-card' ? 'roblox-send' : product.games.slug;
+      const account = await checkPlayerId({ slug, userid: player, serverid: server || undefined });
+      if (!validPlayer(account)) {
+        return res.status(422).json({ message: 'Player verification failed. Check your account details.' });
+      }
       const localOrder = {
         id: uuidv4(),
         order_number: orderNumber,
@@ -143,7 +159,7 @@ router.post('/checkout', async (req, res, next) => {
         product_name: product.name,
         game_name: product.games?.name || null,
         game_slug: product.games?.slug || null,
-        player_info: playerInfo,
+        player_info: { player_id: player, server_id: server },
         quantity: totals.quantity,
         unit_price: totals.unitPrice,
         total_amount: totals.totalAmount,

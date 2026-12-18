@@ -1,6 +1,6 @@
 import express from 'express';
 import { getSupabaseOrThrow, isSupabaseConfigured } from '../config/supabase.js';
-import { checkPlayerId, readCheckedName, SLUG_TO_GAME_CODE } from '../integrations/vngzz2game.js';
+import { checkPlayerId, readCheckedName, validPlayer, SLUG_TO_GAME_CODE } from '../integrations/vngzz2game.js';
 import { withLivePackages } from '../catalog/livePackages.js';
 
 const router = express.Router();
@@ -278,9 +278,7 @@ router.post('/games/:slug/verify-id', async (req, res, next) => {
         });
         const username = readCheckedName(result);
         const region = result?.data?.region || result?.region || null;
-        const providerFailed = result?.valid === false || String(result?.status || '').toUpperCase() === 'FAILED';
-        const verified = !providerFailed && (result?.valid === true || result?.success === true || Boolean(username));
-        if (!verified) {
+        if (!validPlayer(result)) {
           return res.json({
             success: true,
             verified: false,

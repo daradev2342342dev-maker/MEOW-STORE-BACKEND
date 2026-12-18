@@ -29,7 +29,7 @@ const CACHE_TTL_MS = 60 * 1000;
 
 export async function checkPlayerId({ slug, userid, serverid }) {
   const game = SLUG_TO_GAME_CODE[slug] || slug;
-  const cacheKey = `${game}:${userid}:${serverid || ''}`;
+  const cacheKey = JSON.stringify([game, userid, serverid]);
   const cached = idCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.data;
@@ -48,7 +48,7 @@ export async function checkPlayerId({ slug, userid, serverid }) {
         validateStatus: (status) => status < 500,
       });
       const data = res.data || {};
-      const verified = data.valid === true || data.success === true || data.status === 'APPROVED';
+      const verified = validPlayer(data);
       if (verified) idCache.set(cacheKey, { data, expiresAt: Date.now() + CACHE_TTL_MS });
       return data;
     } catch (err) {
@@ -70,6 +70,13 @@ export function readCheckedName(result) {
     }
   }
   return '';
+}
+
+export function validPlayer(result) {
+  const status = String(result?.status || '').toUpperCase();
+  return result?.valid !== false && result?.success !== false &&
+    !['FAILED', 'ERROR', 'REJECTED', 'INVALID'].includes(status) &&
+    (result?.valid === true || result?.success === true || status === 'APPROVED' || Boolean(readCheckedName(result)));
 }
 
 export async function getResellerProfile() {

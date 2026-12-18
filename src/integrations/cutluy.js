@@ -19,14 +19,14 @@ function getHeaders() {
 export async function createCutLuyPayment({ amount, referenceId }) {
   const res = await axios.post(
     `${CUTLUY_BASE}/payments`,
-    { amount: Number(amount), reference_id: referenceId },
+    { amount: Number(amount), reference_id: referenceId, idempotency_key: referenceId },
     { headers: getHeaders(), timeout: 15000 }
   );
   return res.data;
 }
 
 export async function getCutLuyPayment(paymentId) {
-  const res = await axios.get(`${CUTLUY_BASE}/payments/${paymentId}`, {
+  const res = await axios.get(`${CUTLUY_BASE}/payments/${encodeURIComponent(paymentId)}`, {
     headers: getHeaders(),
     timeout: 10000,
   });
@@ -35,8 +35,8 @@ export async function getCutLuyPayment(paymentId) {
 
 export function verifyCutLuyWebhook(rawBody, signatureHeader) {
   const secret = process.env.CUTLUY_WEBHOOK_SECRET;
-  if (!secret || !signatureHeader) return false;
-  const parts = Object.fromEntries(signatureHeader.split(',').map((p) => p.split('=')));
+  if (!secret || !signatureHeader || !rawBody) return false;
+  const parts = Object.fromEntries(signatureHeader.split(',').map((p) => p.trim().split('=')));
   if (!parts.t || !parts.v1) return false;
 
   const expected = crypto.createHmac('sha256', secret).update(`${parts.t}.${rawBody}`).digest('hex');

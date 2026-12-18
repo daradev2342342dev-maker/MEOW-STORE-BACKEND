@@ -21,7 +21,12 @@ app.use(
     exposedHeaders: ['Retry-After'],
   })
 );
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({
+  limit: '2mb',
+  verify(req, res, buffer) {
+    if (req.path === '/api/webhooks/cutluy') req.rawBody = buffer.toString('utf8');
+  },
+}));
 app.use(morgan('dev'));
 
 function limitRequests(limit, windowMs = 60_000) {

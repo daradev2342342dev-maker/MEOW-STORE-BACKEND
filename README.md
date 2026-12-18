@@ -20,3 +20,9 @@ Use Node.js 24 and npm. Run the following from the repository root.
 - Use a single instance with persistent storage for the data directory. Local orders and provider package edits are stored there. A fresh checkout does not include those records.
 - Use Supabase admin roles in production. Development mode accepts a local testing header and must stay private.
 - Test payment callbacks and top-up fulfillment in a provider test environment before accepting live payments.
+
+## CutLuy and automatic top-ups
+
+For live provider packages, create an order through POST /api/checkout before requesting KHQR. Supply the order number as referenceId to POST /api/khqr/cutluy-create. The server uses the stored USD total and reuses the payment for that order. Products without provider codes cannot be fulfilled automatically.
+
+Configure the payment.completed event for https://YOUR-HOST/api/webhooks/cutluy and set CUTLUY_WEBHOOK_SECRET to the endpoint signing secret from the [CutLuy dashboard](https://cutluy.com/docs). An always-running server checks linked payments and pending deliveries every 15 seconds, including after a browser closes. Keep one instance running with persistent storage. Review historical orders without payment IDs separately. Confirm the provider reference before handling a manual review to avoid duplicate fulfillment.
